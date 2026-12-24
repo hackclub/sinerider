@@ -439,17 +439,43 @@ function World(spec) {
   function getUrlData() {
     const url = new URL(location)
 
-    if (url.search) {
+    if (!url.search) return null
+
+    // Level data is a bare LZString base64 blob (see Level.save), but
+    // referrers can inject their own query params around it, e.g.
+    // ?utm_source=chatgpt.com or ?<data>&utm_source=chatgpt.com.
+    // Try each &-separated part and use the first one that decodes to
+    // level data, ignoring the rest.
+    let sawMalformedData = false
+
+    for (const part of url.search.slice(1).split('&')) {
+      if (!part) continue
+
+      let candidate = part
       try {
-        const urlData = JSON.parse(
-          LZString.decompressFromBase64(url.search.slice(1)),
-        )
-        return urlData
+        candidate = decodeURIComponent(part)
       } catch (err) {
-        console.error('Error loading url:', err)
-        // TODO: Maybe switch to modal
-        alert('Sorry, this URL is malformed :(')
+        // Keep the raw part if it isn't valid percent-encoding.
       }
+
+      try {
+        const urlData = JSON.parse(LZString.decompressFromBase64(candidate))
+        if (urlData) return urlData
+      } catch (err) {
+        // Named params (utm_source=..., ticksPerSecond=30) contain
+        // characters outside the base64 alphabet, so they were never
+        // level data. Only warn about parts that look like level data
+        // but fail to decode, e.g. a truncated link.
+        if (/^[A-Za-z0-9+/]+={0,2}$/.test(candidate)) {
+          sawMalformedData = true
+          console.error('Error loading url:', err)
+        }
+      }
+    }
+
+    if (sawMalformedData) {
+      // TODO: Maybe switch to modal
+      alert('Sorry, this URL is malformed :(')
     }
 
     return null
